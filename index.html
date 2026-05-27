@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Jogo de Bolinha no Teto - Modo Offline</title>
+    <style>
+        body {
+            margin: 0;
+            background-color: #222;
+            color: white;
+            font-family: Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        #game-container {
+            position: relative;
+            box-shadow: 0 0 20px rgba(0,0,0,0.8);
+        }
+
+        canvas {
+            background: #111;
+            border: 4px solid #444;
+            border-radius: 4px;
+            display: block;
+        }
+
+        #score-board {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            font-size: 20px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+            pointer-events: none;
+        }
+
+        #game-over-screen {
+            display: none;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+        }
+
+        #game-over-screen h1 {
+            color: #ff4444;
+            font-size: 40px;
+            margin-bottom: 10px;
+        }
+
+        #restart-btn {
+            padding: 12px 24px;
+            font-size: 18px;
+            background: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+
+        #restart-btn:hover {
+            background: #45a049;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="score-board">Pontos: <span id="score">0</span></div>
+        <canvas id="gameCanvas" width="480" height="640"></canvas>
+        <div id="game-over-screen">
+            <h1>Fim de Jogo!</h1>
+            <p>Sua pontuação final foi: <span id="final-score">0</span></p>
+            <button id="restart-btn" onclick="resetGame()">Jogar Novamente</button>
+        </div>
+    </div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const scoreEl = document.getElementById("score");
+const finalScoreEl = document.getElementById("final-score");
+const gameOverScreen = document.getElementById("game-over-screen");
+
+// Configurações do Jogo
+const BALL_RADIUS = 20;
+const COLUMNS = 12;
+const ROWS = 14;
+const COLORS = ["#FF3b30", "#4CD964", "#007AFF", "#FFCC00", "#5856D6"];
+
+let grid = [];
+let score = 0;
+let gameOver = false;
+
+let cannonX = canvas.width / 2;
+let cannonY = canvas.height - 40;
+let currentBall;
+let nextBallColor;
+
+class Ball {
+    constructor(x, y, color, isProjectile = false) {
+        this.x = x;
+        this.y = y;
+        this.color = color;
+        this.vx = 0;
+        this.vy = 0;
+        this.isProjectile = isProjectile;
+    }
+
+    draw() {
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, BALL_RADIUS - 1, 0, Math.PI * 2);
+        ctx.fillStyle = this.color;
+        ctx.fill();
+        
+        ctx.beginPath();
+        ctx.arc(this.x - 5, this.y - 5, 4, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255,255,255,0.4)";
+        ctx.fill();
+        ctx.closePath();
+    }
+
+    update() {
+        if (!this.isProjectile) return;
+
+        this.x += this.vx;
+        this.y += this.vy;
+
+        if (this.x - BALL_RADIUS < 0) {
+            this.x = BALL_RADIUS;
+            this.vx *= -1;
+        } else if (this.x + BALL_RADIUS > canvas.width) {
+            this.x = canvas.width - BALL_RADIUS;
+            this.vx *= -1;
+        }
+
+        if (this.y - BALL_RADIUS < 0) {
+            this.y = BALL_RADIUS;
+            snapToGrid(this);
+        }
+    }
+}
+
+function initGrid() {
+    grid = [];
+    for (let r = 0; r < ROWS; r++) {
+        grid[r] = [];
+        for (let c = 0; c < COLUMNS; c++) {
+            if (r < 5) {
+                let x = c * (BALL_RADIUS * 2) + BALL_RADIUS;
+                let y = r * (BALL_RADIUS * 2) + BALL_RADIUS;
+                let randomColor = COLORS[Math.floor(Math.random() * COLORS.length)];
+                grid[r][c] = new Ball(x, y, randomColor);
+            } else {
+                grid[r][c] = null;
+            }
+        }
+    }
+}
+
+function spawnProjectile() {
+    if (!nextBallColor) {
+        nextBallColor = COLORS[Math.floor(Math.random() * COLORS.length)];
+    }
+    currentBall = new Ball(cannonX, cannonY, nextBallColor, true);
+    nextBallColor = COLORS[Math.floor(Math.random() * COLORS.length)];
+}
+
+let mouseX = canvas.width / 2;
+let mouseY = 0;
+
+canvas.addEventListener("mousemove", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    mouseX = e.clientX - rect.left;
+    mouseY = e.clientY - rect.top;
+});
+
+canvas.addEventListener("click", () => {
+    if (currentBall && currentBall.vx === 0 && currentBall.vy === 0 && !gameOver) {
+        let angle = Math.atan2(mouseY - cannonY, mouseX - cannonX);
+        let speed = 12;
+        
+        if (angle < -0.2 && angle > -Math.PI + 0.2) {
+            currentBall.vx = Math.cos(angle) * speed;
+            currentBall.vy = Math.sin(angle) * speed;
+        }
+    }
+});
+
+function snapToGrid(ball) {
+    let bestR = 0, bestC = 0;
+    let minDist = Infinity;
+
+    for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLUMNS; c++) {
+            if (!grid[r][c]) {
+                let targetX = c * (BALL_RADIUS * 2) + BALL_RADIUS;
+                let targetY = r * (BALL_RADIUS * 2) + BALL_RADIUS;
+                let dist = Math.hypot(ball.x - targetX, ball.y - targetY);
+                if (dist < minDist) {
+                    minDist = dist;
+                    bestR = r;
+                    bestC = c;
+                }
+            }
+        }
+    }
+
+    let targetX = bestC * (BALL_RADIUS * 2) + BALL_RADIUS;
+    let targetY = bestR * (BALL_RADIUS * 2) + BALL_RADIUS;
+    grid[bestR][bestC] = new Ball(targetX, targetY, ball.color);
+
+    let matches = [];
+    findMatches(bestR, bestC, ball.color, matches);
+
+    if (matches.length >= 3) {
+        matches.forEach(pos => {
+            grid[pos.r][pos.c] = null;
+            score += 10;
+        });
+        scoreEl.innerText = score;
+        dropFloatingBubbles();
+    }
+
+    for (let c = 0; c < COLUMNS; c++) {
+        if (grid[ROWS - 2][c] !== null) {
+            endGame();
+            return;
+        }
+    }
+
+    spawnProjectile();
+}
+
+function findMatches(r, c, color, matches) {
+    if (r < 0 || r >= ROWS || c < 0 || c >= COLUMNS) return;
+    if (!grid[r][c] || grid[r][c].color !== color) return;
+    if (matches.some(m => m.r === r && m.c === c)) return;
+
+    matches.push({r, c});
+
+    findMatches(r - 1, c, color, matches);
+    findMatches(r + 1, c, color, matches);
+    findMatches(r, c - 1, color, matches);
+    findMatches(r, c + 1, color, matches);
+}
+
+function dropFloatingBubbles() {
+    let connected = Array.from({ length: ROWS }, () => Array(COLUMNS).fill(false));
+    
+    function checkConnected(r, c) {
+        if (r < 0 || r >= ROWS || c < 0 || c >= COLUMNS) return;
+        if (!grid[r][c] || connected[r][c]) return;
+
+        connected[r][c] = true;
+
+        checkConnected(r - 1, c);
+        checkConnected(r + 1, c);
+        checkConnected(r, c - 1);
+        checkConnected(r, c + 1);
+    }
+
+    for (let c = 0; c < COLUMNS; c++) {
+        if (grid[0][c]) checkConnected(0, c);
+    }
+
+    for (let r = 1; r < ROWS; r++) {
+        for (let c = 0; c < COLUMNS; c++) {
+            if (grid[r][c] && !connected[r][c]) {
+                grid[r][c] = null;
+                score += 15;
+            }
+        }
+    }
+    scoreEl.innerText = score;
+}
+
+function checkBallCollisions() {
+    if (!currentBall || !currentBall.isProjectile) return;
+
+    for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLUMNS; c++) {
+            if (grid[r][c]) {
+                let dist = Math.hypot(currentBall.x - grid[r][c].x, currentBall.y - grid[r][c].y);
+                if (dist < BALL_RADIUS * 1.8) {
+                    snapToGrid(currentBall);
+                    return;
+                }
+            }
+        }
+    }
+}
+
+function endGame() {
+    gameOver = true;
+    finalScoreEl.innerText = score;
+    gameOverScreen.style.display = "flex";
+}
+
+function resetGame() {
+    score = 0;
+    scoreEl.innerText = score;
+    gameOver = false;
+    gameOverScreen.style.display = "none";
+    initGrid();
+    spawnProjectile();
+    animate();
+}
+
+function drawCannon() {
+    ctx.beginPath();
+    ctx.moveTo(cannonX, cannonY);
+    ctx.lineTo(mouseX, mouseY);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.15)";
+    ctx.lineWidth = 3;
+    ctx.setLineDash([5, 10]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.beginPath();
+    ctx.arc(cannonX + 50, cannonY + 15, BALL_RADIUS / 1.5, 0, Math.PI * 2);
+    ctx.fillStyle = nextBallColor;
+    ctx.fill();
+    ctx.closePath();
+}
+
+function animate() {
+    if (gameOver) return;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    ctx.beginPath();
+    ctx.moveTo(0, (ROWS - 2) * (BALL_RADIUS * 2) + BALL_RADIUS * 2);
+    ctx.lineTo(canvas.width, (ROWS - 2) * (BALL_RADIUS * 2) + BALL_RADIUS * 2);
+    ctx.strokeStyle = "rgba(255, 0, 0, 0.3)";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLUMNS; c++) {
+            if (grid[r][c]) grid[r][c].draw();
+        }
+    }
+
+    if (currentBall) {
+        currentBall.update();
+        currentBall.draw();
+        checkBallCollisions();
+    }
+
+    drawCannon();
+
+    requestAnimationFrame(animate);
+}
+
+initGrid();
+spawnProjectile();
+animate();
+</script>
+
+</body>
+</html>
